@@ -29,3 +29,33 @@ def test_human_message_used_and_capped():
     assert human_message({"message": " Привіт! "}) == "Привіт!"
     long = human_message({"message": "а" * (MAX_HUMAN + 50)})
     assert len(long) == MAX_HUMAN and long.endswith("…")
+
+
+def test_main_end_to_end_with_fake_telegram(tmp_path, monkeypatch):
+    """pending без поля authors (як пише collect) + match/skip у reviews → одне повідомлення, черга прибрана."""
+    import json
+    from bot import publish, settings
+    work = tmp_path / "work"; work.mkdir()
+    monkeypatch.setattr(settings, "PENDING_PATH", work / "pending.json")
+    monkeypatch.setattr(settings, "REVIEWS_PATH", work / "reviews.json")
+    monkeypatch.setattr(settings, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(settings, "config", lambda: {"chat_id": "42", "silent_score": 8})
+    monkeypatch.setattr(settings, "token", lambda: "t")
+    sent = []
+
+    class FakeTG:
+        def __init__(self, token): pass
+        keyboard = staticmethod(lambda k, u: None)
+        def send(self, chat, text, markup=None):
+            sent.append((chat, text)); return {"message_id": 1}
+    monkeypatch.setattr(publish, "TG", FakeTG)
+    pend = [{"url": u, "key": u[-3:], "h1": "H", "rule_issues": []} for u in ("https://x/a", "https://x/b")]
+    (work / "pending.json").write_text(json.dumps(pend))
+    (work / "reviews.json").write_text(json.dumps({
+        "https://x/a": {"match": {"editor": "alexei T"}, "score": 6, "issues": [], "message": "Привіт!"},
+        "https://x/b": {"match": None}}))
+    publish.main()
+    assert sent == [("42", "Привіт!")]
+    assert not (work / "pending.json").exists()
+    st = json.loads((tmp_path / "state.json").read_text())
+    assert "https://x/b" in st["seen"] and st["articles"]["https://x/a"]["match"]["editor"] == "alexei T"

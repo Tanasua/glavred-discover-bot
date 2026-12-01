@@ -76,7 +76,10 @@ def main():
             if art.get("message_id"):
                 tg.edit(art["chat_id"], art["message_id"], short, markup)
             else:
-                chat = next((cfg["authors"][a] for a in p["authors"] if a in cfg["authors"]), cfg["chat_id"])
+                # Чернетка: усе в chat_id (@t_sydo). Згодом — особисто тому, хто заявив тему в чаті
+                # (cfg["authors"]: ім'я з чату → telegram id).
+                editor = ((rev or {}).get("match") or {}).get("editor")
+                chat = cfg.get("authors", {}).get(editor) or cfg["chat_id"]
                 if not chat:
                     raise SystemExit("config.json: chat_id порожній")
                 msg = tg.send(chat, short, markup)
