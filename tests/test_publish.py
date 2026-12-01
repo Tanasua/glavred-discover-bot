@@ -45,7 +45,7 @@ def test_main_end_to_end_with_fake_telegram(tmp_path, monkeypatch):
 
     class FakeTG:
         def __init__(self, token): pass
-        keyboard = staticmethod(lambda k, u: None)
+        keyboard = staticmethod(lambda s, a: None)
         def send(self, chat, text, markup=None):
             sent.append((chat, text)); return {"message_id": 1}
     monkeypatch.setattr(publish, "TG", FakeTG)
@@ -59,3 +59,17 @@ def test_main_end_to_end_with_fake_telegram(tmp_path, monkeypatch):
     assert not (work / "pending.json").exists()
     st = json.loads((tmp_path / "state.json").read_text())
     assert "https://x/b" in st["seen"] and st["articles"]["https://x/a"]["match"]["editor"] == "alexei T"
+
+
+def test_buttons_site_and_admin():
+    from bot.publish import buttons
+    u = "https://glavred.net/lifehack/santehnik-10817258.html"
+    cfg = {"ru_editors": ["anna_writes", "473668942"]}
+    kb = buttons(u, "", {"editor": "Olena", "username": "OlenaBlts", "user_id": 1}, cfg)["inline_keyboard"][0]
+    assert [b["text"] for b in kb] == ["На сайт", "В адмінку"]
+    assert kb[0]["url"] == u
+    assert kb[1]["url"] == "https://cms.glavred.info/admin/mapping/post/10817258/edit"
+    ru = buttons(u, "", {"editor": "alexei T", "username": None, "user_id": 473668942}, cfg)["inline_keyboard"][0]
+    assert ru[0]["url"] == "https://glavred.info/lifehack/santehnik-10817258.html"
+    ru2 = buttons(u, "https://glavred.info/x-10817258.html", {"username": "@Anna_Writes"}, cfg)["inline_keyboard"][0]
+    assert ru2[0]["url"] == "https://glavred.info/x-10817258.html"

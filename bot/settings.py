@@ -24,7 +24,8 @@ def config() -> dict:
         "sitemap_url": "https://glavred.net/sitemap.last.news.xml",  # повніший і свіжіший
         "titles_url": "https://glavred.net/sitemap_google.last.news.xml",  # заголовки для prefilter
         "chat_id": "",                # спільний чат редакції
-        "authors": {},                # "Ім'я Прізвище": telegram_id
+        "authors": {},
+        "ru_editors": [],             # username / telegram id: пишемо російською, «На сайт» → glavred.info                # "Ім'я Прізвище": telegram_id
         "pilot_sections": ["lifehack"],
         "max_age_hours": 3,           # нові = опубліковані не раніше
         "max_per_run": 25,

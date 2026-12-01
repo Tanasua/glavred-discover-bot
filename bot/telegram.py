@@ -18,14 +18,11 @@ class TG:
         return data["result"]
 
     @staticmethod
-    def keyboard(key: str, url: str):
-        return {"inline_keyboard": [
-            [{"text": "✅ Виправив", "callback_data": f"fixed:{key}"},
-             {"text": "🙅 Не згоден", "callback_data": f"disagree:{key}"}],
-            [{"text": "📄 Детальніше", "callback_data": f"more:{key}"},
-             {"text": "⏭ Пропустити", "callback_data": f"skip:{key}"},
-             {"text": "🔗 Стаття", "url": url}],
-        ]}
+    def keyboard(site_url: str, admin_url: str | None):
+        row = [{"text": "На сайт", "url": site_url}]
+        if admin_url:
+            row.append({"text": "В адмінку", "url": admin_url})
+        return {"inline_keyboard": [row]}
 
     def send(self, chat_id, text, markup=None):
         return self._call("sendMessage", chat_id=chat_id, text=text,

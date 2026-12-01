@@ -30,3 +30,4 @@ class Article:
     links: list = field(default_factory=list)   # [(anchor, href)]
     has_video_embed: bool = False
     robots: str = ""
+    ru_url: str = ""          # російська версія (hreflang="ru"), домен glavred.info

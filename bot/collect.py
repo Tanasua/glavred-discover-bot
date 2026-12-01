@@ -188,7 +188,7 @@ def main():
         if len(a.text) > MAX_TEXT:
             log(f"text truncated for review: {url} ({len(a.text)} chars)")
         pending.append({
-            "url": url, "key": key(url), "h1": a.h1 or a.title,
+            "url": url, "key": key(url), "h1": a.h1 or a.title, "ru_url": a.ru_url,
             "published": a.published, "text": a.text[:MAX_TEXT],
             "rule_issues": [i.__dict__ for i in issues],
             "chat_candidates": cands,

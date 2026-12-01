@@ -25,6 +25,8 @@ def parse_article(url: str, html: str) -> Article:
     except ValueError:
         a.og_image_width = 0
     a.robots = _meta(soup, name="robots")
+    ru = soup.find("link", attrs={"rel": "alternate", "hreflang": "ru"})
+    a.ru_url = (ru.get("href") or "").strip() if ru else ""
     a.published = _meta(soup, property="article:published_time")
 
     # автори з JSON-LD

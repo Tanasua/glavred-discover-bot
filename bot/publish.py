@@ -1,6 +1,7 @@
 """Крок 3: взяти оцінки Claude з work/reviews.json, зібрати повідомлення ≤500 знаків,
 надіслати/оновити в Telegram, записати стан."""
 import json
+import re
 import sys
 import time
 
@@ -9,7 +10,8 @@ from .models import Issue
 from .telegram import TG
 
 CATS = {"headline", "source", "image", "tech"}
-MAX_HUMAN = 1200  # «людське» повідомлення від Claude: довжину все одно обрізає код
+MAX_HUMAN = 1200
+ADMIN_URL = "https://cms.glavred.info/admin/mapping/post/{id}/edit"  # «людське» повідомлення від Claude: довжину все одно обрізає код
 SEVS = {"high", "medium", "low"}
 
 
@@ -23,6 +25,31 @@ def validate(rev: dict) -> tuple[int, list[Issue]]:
             raise ValueError(f"погана категорія/severity: {i}")
         issues.append(Issue(i["category"], i["severity"], i["fix"].strip()))
     return score, issues
+
+
+def post_id(url: str) -> str | None:
+    """ID новини — число перед .html у посиланні на сайті."""
+    m = re.search(r"-(\d+)\.html(?:$|[?#])", url)
+    return m.group(1) if m else None
+
+
+def ru_url(url: str, known: str = "") -> str:
+    """Російська версія: з hreflang="ru", інакше той самий шлях на glavred.info."""
+    return known or re.sub(r"glavred\.net(?=/|$)", "glavred.info", url, count=1)
+
+
+def is_ru_editor(match: dict | None, cfg: dict) -> bool:
+    if not match:
+        return False
+    names = {str(x).lstrip("@").lower() for x in cfg.get("ru_editors", [])}
+    return any(str(match.get(k) or "").lstrip("@").lower() in names
+               for k in ("username", "user_id", "editor") if match.get(k))
+
+
+def buttons(url: str, known_ru: str, match: dict | None, cfg: dict):
+    site = ru_url(url, known_ru) if is_ru_editor(match, cfg) else url
+    pid = post_id(url)
+    return TG.keyboard(site, ADMIN_URL.format(id=pid) if pid else None)
 
 
 def human_message(rev: dict | None) -> str | None:
@@ -71,7 +98,7 @@ def main():
         headlines = [h for h in (rev or {}).get("headlines", []) if isinstance(h, str)][:2]
         full = full_report(score, rule_issues, llm_issues, headlines)
         art = state["articles"].get(url, {"key": p["key"]})
-        markup = TG.keyboard(p["key"], url)
+        markup = buttons(url, p.get("ru_url", ""), (rev or {}).get("match"), cfg)
         try:
             if art.get("message_id"):
                 tg.edit(art["chat_id"], art["message_id"], short, markup)

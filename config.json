@@ -6,5 +6,10 @@
   "max_age_hours": 1,
   "max_per_run": 25,
   "silent_score": 8,
-  "titles_url": "https://glavred.net/sitemap_google.last.news.xml"
+  "titles_url": "https://glavred.net/sitemap_google.last.news.xml",
+  "ru_editors": [
+    "anna_writes",
+    "UkioMissima",
+    "473668942"
+  ]
 }
