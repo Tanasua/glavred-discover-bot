@@ -17,6 +17,7 @@ UA = "Mozilla/5.0 (compatible; GlavredDiscoverCheck/0.2)"
 NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
       "news": "http://www.google.com/schemas/sitemap-news/0.9"}
 MAX_TEXT = 8000
+LEAD_CHARS = 1500  # скільки тексту порівнювати з чатом у prefilter
 
 
 def key(url: str) -> str:
@@ -166,7 +167,7 @@ def main():
             log(f"skip {url}: {e}")
             continue
         a = parse_article(url, r.text)
-        cands = prefilter.candidates(a.h1 or a.title, a.text[:400], a.authors, chat, common)
+        cands = prefilter.candidates(a.h1 or a.title, a.text[:LEAD_CHARS], chat, common)
         pub = pubs.get(url)
         lag = f"{(now - pub).total_seconds() / 60:.1f} хв" if pub else "?"
         if not cands and url not in recheck:
@@ -179,7 +180,7 @@ def main():
         if len(a.text) > MAX_TEXT:
             log(f"text truncated for review: {url} ({len(a.text)} chars)")
         pending.append({
-            "url": url, "key": key(url), "h1": a.h1 or a.title, "authors": a.authors,
+            "url": url, "key": key(url), "h1": a.h1 or a.title,
             "published": a.published, "text": a.text[:MAX_TEXT],
             "rule_issues": [i.__dict__ for i in issues],
             "chat_candidates": cands,
