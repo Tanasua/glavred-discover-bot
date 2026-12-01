@@ -21,3 +21,16 @@ def test_two_rare_stems_match():
 def test_unrelated_and_common_words_do_not_match():
     common = {"украї", "ракет", "удар"}
     assert pf.candidates("Ракетний удар по Україні", "", [], _chat("ок", "ракетний удар, україна"), common) == []
+
+
+def test_byline_author_messages_pass_without_shared_words():
+    c = pf.candidates("Помер легендарний актор Майкл Кейн", "", ["Олена Кюпелі"],
+                      _chat("там британця не стало, роблю", name="Olena"), set())
+    assert c and c[0]["by_byline_author"]
+
+
+def test_same_person():
+    assert pf.same_person("Olena", "Олена Кюпелі")
+    assert pf.same_person("Марія Николишин", "Марія Николишин")
+    assert not pf.same_person("Olena", "Інна Ковенько")
+    assert not pf.same_person("Марія Петренко", "Марія Николишин")

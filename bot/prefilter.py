@@ -40,6 +40,28 @@ def proper_stems(text: str) -> set[str]:
     return out
 
 
+_TR = dict(zip("абвгґдеєжзиіїйклмнопрстуфхцчшщьюяыэё",
+               ["a","b","v","h","g","d","e","ie","zh","z","y","i","i","i","k","l","m","n","o","p","r",
+                "s","t","u","f","kh","ts","ch","sh","shch","","iu","ia","y","e","e"]))
+
+
+def _latin(name: str) -> str:
+    """Грубий транслит, щоб «Olena» з Telegram збігалася з «Олена Кюпелі» з байлайну."""
+    s = "".join(_TR.get(ch, ch) for ch in (name or "").lower())
+    return s.replace("g", "h").replace("x", "ks").replace("w", "v")
+
+
+def same_person(chat_name: str, byline: str) -> bool:
+    """Ім'я з чату й ім'я з байлайну — та сама людина? Порівнюємо перші 4 літери імені (латиницею),
+    а якщо в чаті є прізвище — то й його. Хибні збіги допустимі: остаточно вирішує модель."""
+    c, b = _latin(chat_name).split(), _latin(byline).split()
+    if not c or not b or len(c[0]) < 3:
+        return False
+    if c[0][:4] != b[0][:4]:
+        return False
+    return len(c) < 2 or len(b) < 2 or len(c[1]) < 3 or c[1][:4] == b[1][:4]
+
+
 def common_stems(titles: list[str]) -> set[str]:
     df = Counter(s for t in titles for s in stems(t))
     n = max(len(titles), 1)
@@ -69,13 +91,14 @@ def candidates(h1: str, lead: str, authors: list[str], chat: list[dict], common:
     head = f"{h1} {lead}"
     rare = stems(head) - common
     names = proper_stems(head) - common
-    author_first = {a.split()[0].lower()[:4] for a in authors if a.strip()}
     out = []
     for r in chat:
         msg = f"{r.get('text', '')} {r.get('reply_to', '')}"
         shared = rare & stems(msg)
-        by_author = any(r.get("name", "").lower().startswith(a) for a in author_first)
-        if len(shared) >= 2 or (shared & names) or (by_author and shared):
-            out.append({**r, "shared": sorted(shared)})
-    out.sort(key=lambda r: len(r["shared"]), reverse=True)
+        # Автор статті писав у чаті за добу: віддаємо його повідомлення моделі навіть без спільних слів,
+        # бо тему часто описують зовсім іншими словами, ніж потім заголовок.
+        by_author = any(same_person(r.get("name", ""), a) for a in authors)
+        if len(shared) >= 2 or (shared & names) or by_author:
+            out.append({**r, "shared": sorted(shared), "by_byline_author": by_author})
+    out.sort(key=lambda r: (len(r["shared"]), r["by_byline_author"]), reverse=True)
     return out[:MAX_CANDIDATES]
