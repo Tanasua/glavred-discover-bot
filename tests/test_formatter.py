@@ -40,4 +40,5 @@ def test_silent_when_good():
 
 def test_combine_score():
     assert combine_score(None, []) == 10
-    assert combine_score(8, [Issue("image", "high", "x"), Issue("tech", "medium", "y")]) == 5
+    assert combine_score(8, [Issue("image", "high", "x")]) == 8
+    assert combine_score(None, [Issue("image", "high", "x"), Issue("tech", "medium", "y")]) == 7

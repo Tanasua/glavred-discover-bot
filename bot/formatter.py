@@ -11,7 +11,10 @@ def _short(s: str, n: int) -> str:
 
 
 def combine_score(llm_score: int | None, rule_issues: list[Issue]) -> int:
-    base = llm_score if llm_score is not None else 10
+    """Оцінка Claude остаточна (вона вже враховує rule_issues); без неї — 10 мінус штрафи коду."""
+    if llm_score is not None:
+        return max(0, min(10, llm_score))
+    base = 10
     penalty = sum(2 if i.severity == "high" else 1 if i.severity == "medium" else 0 for i in rule_issues)
     return max(0, min(10, base - penalty))
 

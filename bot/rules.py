@@ -29,7 +29,7 @@ def check(a: Article) -> list[Issue]:
     low = h.lower()
 
     for t in TRIGGERS:
-        m = re.search(t, low)
+        m = re.search(t + r"\w*", low)
         if m:
             issues.append(Issue("headline", "high",
                 f"«{h[m.start():m.end()].strip()}» у заголовку — перевірити, чи текст це виконує."))

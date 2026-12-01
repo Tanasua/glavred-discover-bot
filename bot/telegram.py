@@ -17,12 +17,12 @@ class TG:
         return data["result"]
 
     @staticmethod
-    def keyboard(aid: int, url: str):
+    def keyboard(key: str, url: str):
         return {"inline_keyboard": [
-            [{"text": "✅ Виправив", "callback_data": f"fixed:{aid}"},
-             {"text": "🙅 Не згоден", "callback_data": f"disagree:{aid}"}],
-            [{"text": "📄 Детальніше", "callback_data": f"more:{aid}"},
-             {"text": "⏭ Пропустити", "callback_data": f"skip:{aid}"},
+            [{"text": "✅ Виправив", "callback_data": f"fixed:{key}"},
+             {"text": "🙅 Не згоден", "callback_data": f"disagree:{key}"}],
+            [{"text": "📄 Детальніше", "callback_data": f"more:{key}"},
+             {"text": "⏭ Пропустити", "callback_data": f"skip:{key}"},
              {"text": "🔗 Стаття", "url": url}],
         ]}
 
@@ -40,8 +40,11 @@ class TG:
             raise
 
     def answer_callback(self, cb_id, text=""):
-        return self._call("answerCallbackQuery", callback_query_id=cb_id, text=text)
+        try:
+            return self._call("answerCallbackQuery", callback_query_id=cb_id, text=text)
+        except RuntimeError:
+            return None  # callback старший за ~15 хв — Telegram його вже не приймає
 
     def updates(self, offset: int):
-        return self._call("getUpdates", offset=offset, timeout=25,
+        return self._call("getUpdates", offset=offset, timeout=0,
                           allowed_updates=["callback_query", "message"])

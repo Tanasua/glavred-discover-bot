@@ -1,0 +1,9 @@
+{
+  "sitemap_url": "https://glavred.net/sitemap-news.xml",
+  "chat_id": "",
+  "authors": {},
+  "pilot_sections": ["lifehack"],
+  "max_age_hours": 3,
+  "max_per_run": 25,
+  "silent_score": 8
+}
