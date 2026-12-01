@@ -49,13 +49,14 @@ def test_main_end_to_end_with_fake_telegram(tmp_path, monkeypatch):
         def send(self, chat, text, markup=None, parse_mode=None):
             sent.append((chat, text)); return {"message_id": 1}
     monkeypatch.setattr(publish, "TG", FakeTG)
+    monkeypatch.setattr(publish, "fetch_h1", lambda u: "не має викликатися для укр")
     pend = [{"url": u, "key": u[-3:], "h1": "H", "rule_issues": []} for u in ("https://x/a", "https://x/b")]
     (work / "pending.json").write_text(json.dumps(pend))
     (work / "reviews.json").write_text(json.dumps({
         "https://x/a": {"match": {"editor": "alexei T"}, "score": 6, "issues": [], "message": "Привіт!"},
         "https://x/b": {"match": None}}))
     publish.main()
-    assert sent == [("42", "<b>Оцінка відповідності Discover: 6/10</b>\n\nПривіт!")]
+    assert sent == [("42", "H\n<b>Оцінка відповідності Discover: 6/10</b>\n\nПривіт!")]
     assert not (work / "pending.json").exists()
     st = json.loads((tmp_path / "state.json").read_text())
     assert "https://x/b" in st["seen"] and st["articles"]["https://x/a"]["match"]["editor"] == "alexei T"
@@ -88,3 +89,16 @@ def test_score_line_on_top():
     from bot.publish import to_html
     assert to_html("Привіт", [], score=6).startswith("<b>Оцінка відповідності Discover: 6/10</b>\n\nПривіт")
     assert to_html("Привет", [], ru=True, score=9).startswith("<b>Оценка соответствия Discover: 9/10</b>")
+
+
+def test_title_above_score_ru_from_info():
+    from bot.publish import current_title, to_html
+    p = {"url": "https://glavred.net/x/a-1.html", "h1": "Укр заголовок", "ru_url": ""}
+    seen = []
+    fetch = lambda u: seen.append(u) or "Рус заголовок"
+    assert current_title(p, ru=False, fetch=fetch) == "Укр заголовок" and not seen
+    assert current_title(p, ru=True, fetch=fetch) == "Рус заголовок"
+    assert seen == ["https://glavred.info/x/a-1.html"]
+    assert current_title(p, ru=True, fetch=lambda u: "") == "Укр заголовок"  # фолбек
+    out = to_html("Привіт", [], score=7, title="A & B")
+    assert out.startswith("A &amp; B\n<b>Оцінка відповідності Discover: 7/10</b>\n\nПривіт")

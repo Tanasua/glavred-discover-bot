@@ -70,17 +70,41 @@ def _inline(s: str) -> str:
     return s
 
 
+def fetch_h1(url: str) -> str:
+    """Заголовок H1 зі сторінки (для російськомовних — з glavred.info). Порожньо, якщо не вдалося."""
+    import httpx
+    from .collect import UA
+    from .parser import parse_article
+    try:
+        r = httpx.get(url, headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
+        r.raise_for_status()
+        return parse_article(url, r.text).h1.strip()
+    except Exception as e:  # заголовок — прикраса, через нього повідомлення не губимо
+        print(f"h1 не отримано з {url}: {e}", file=sys.stderr)
+        return ""
+
+
+def current_title(p: dict, ru: bool, fetch=fetch_h1) -> str:
+    """Чинний заголовок статті: українська версія з pending, російська — з домену info."""
+    if ru:
+        return fetch(ru_url(p["url"], p.get("ru_url", ""))) or p.get("h1", "")
+    return p.get("h1", "")
+
+
 def score_line(score: int, ru: bool = False) -> str:
     label = "Оценка соответствия Discover" if ru else "Оцінка відповідності Discover"
     return f"<b>{label}: {score}/10</b>"
 
 
-def to_html(msg: str, headlines: list[str], ru: bool = False, score: int | None = None) -> str:
-    """Повідомлення для Telegram (parse_mode=HTML): оцінка, абзаци з тексту Claude, блок варіантів заголовка."""
+def to_html(msg: str, headlines: list[str], ru: bool = False, score: int | None = None, title: str = "") -> str:
+    """Повідомлення для Telegram (parse_mode=HTML): чинний заголовок, оцінка, абзаци з тексту Claude,
+    блок варіантів заголовка."""
     paras = [p.strip() for p in re.split(r"\n\s*\n", msg) if p.strip()]
     out = "\n\n".join(_inline(p) for p in paras)
     if score is not None:
         out = score_line(score, ru) + "\n\n" + out
+    if title:
+        out = html.escape(title, quote=False) + "\n" + out
     if headlines:
         title = "Варианты заголовка:" if ru else "Варіанти заголовка:"
         out += f"\n\n<b>{title}</b>\n" + "\n".join(f"• {html.escape(h, quote=False)}" for h in headlines)
@@ -124,7 +148,8 @@ def main():
         human = human_message(rev)
         match = (rev or {}).get("match")
         if human:
-            short, mode = to_html(human, headlines, is_ru_editor(match, cfg), score), "HTML"
+            ru = is_ru_editor(match, cfg)
+            short, mode = to_html(human, headlines, ru, score, current_title(p, ru)), "HTML"
         else:
             short, mode = formatter.build(score, p["h1"], rule_issues + llm_issues, cfg["silent_score"]), None
         full = full_report(score, rule_issues, llm_issues, headlines)
