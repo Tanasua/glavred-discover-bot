@@ -102,3 +102,44 @@ def test_title_above_score_ru_from_info():
     assert current_title(p, ru=True, fetch=lambda u: "") == "Укр заголовок"  # фолбек
     out = to_html("Привіт", [], score=7, title="A & B")
     assert out.startswith("A &amp; B\n<b>Оцінка відповідності Discover: 7/10</b>\n\nПривіт")
+
+
+def _run_prod(tmp_path, monkeypatch, fail_for=()):
+    import json
+    from bot import publish, settings
+    work = tmp_path / "work"; work.mkdir()
+    monkeypatch.setattr(settings, "PENDING_PATH", work / "pending.json")
+    monkeypatch.setattr(settings, "REVIEWS_PATH", work / "reviews.json")
+    monkeypatch.setattr(settings, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(settings, "config", lambda: {"draft": False, "chat_id": "42", "report_chat_id": -99,
+                                                     "silent_score": 8, "ru_editors": []})
+    monkeypatch.setattr(settings, "token", lambda: "t")
+    sent = []
+
+    class FakeTG:
+        def __init__(self, token): pass
+        keyboard = staticmethod(lambda s, a: None)
+        def send(self, chat, text, markup=None, parse_mode=None):
+            if chat in fail_for:
+                raise RuntimeError("Telegram sendMessage: Forbidden: bot can't initiate conversation with a user")
+            sent.append((chat, text)); return {"message_id": 1}
+    monkeypatch.setattr(publish, "TG", FakeTG)
+    (work / "pending.json").write_text(json.dumps([{"url": "https://x/a", "key": "a", "h1": "H", "rule_issues": []}]))
+    (work / "reviews.json").write_text(json.dumps({"https://x/a": {
+        "match": {"editor": "Olena", "username": "OlenaBlts", "user_id": 478334811, "chat": "Шоубіз"},
+        "score": 7, "issues": [], "message": "Привіт!"}}))
+    publish.main()
+    return sent
+
+
+def test_prod_sends_to_editor_and_report(tmp_path, monkeypatch):
+    sent = _run_prod(tmp_path, monkeypatch)
+    assert [c for c, _ in sent] == [478334811, -99]
+    assert sent[1][1].startswith("→ Olena (@OlenaBlts), чат «Шоубіз»\n\n")
+    assert sent[1][1].endswith(sent[0][1])
+
+
+def test_prod_undelivered_still_reported(tmp_path, monkeypatch):
+    sent = _run_prod(tmp_path, monkeypatch, fail_for=(478334811,))
+    assert [c for c, _ in sent] == [-99]
+    assert "⚠️ не доставлено: редактор не натиснув Start у боті" in sent[0][1]

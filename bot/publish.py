@@ -53,6 +53,27 @@ def buttons(url: str, known_ru: str, match: dict | None, cfg: dict):
     return TG.keyboard(site, ADMIN_URL.format(id=pid) if pid else None)
 
 
+def recipient(match: dict | None, cfg: dict):
+    """Кому надсилати: у чернетці — cfg.chat_id; інакше — особисто тому, хто заявив тему в чаті."""
+    if cfg.get("draft", True):
+        return cfg.get("chat_id") or None
+    uid = (match or {}).get("user_id")
+    return uid if isinstance(uid, int) and uid > 0 else None
+
+
+def report_header(match: dict | None, note: str, mode: str | None) -> str:
+    """Рядок над копією в чаті звітності: кому й звідки заявка."""
+    m = match or {}
+    who = m.get("editor") or "?"
+    if m.get("username"):
+        who += f" (@{m['username']})"
+    head = f"→ {who}, чат «{m.get('chat') or '?'}»"
+    if note:
+        head += f"\n⚠️ {note}"
+    head = html.escape(head, quote=False) if mode == "HTML" else head
+    return head + "\n\n"
+
+
 def human_message(rev: dict | None) -> str | None:
     """Готовий розмовний текст від Claude (без заголовків — їх додає to_html окремим блоком)."""
     msg = (rev or {}).get("message")
@@ -155,23 +176,29 @@ def main():
         full = full_report(score, rule_issues, llm_issues, headlines)
         art = state["articles"].get(url, {"key": p["key"]})
         markup = buttons(url, p.get("ru_url", ""), match, cfg)
-        try:
-            if art.get("message_id"):
-                tg.edit(art["chat_id"], art["message_id"], short, markup, parse_mode=mode)
-            else:
-                # Чернетка: усе в chat_id (@t_sydo). Згодом — особисто тому, хто заявив тему в чаті
-                # (cfg["authors"]: ім'я з чату → telegram id).
-                editor = ((rev or {}).get("match") or {}).get("editor")
-                chat = cfg.get("authors", {}).get(editor) or cfg["chat_id"]
-                if not chat:
-                    raise SystemExit("config.json: chat_id порожній")
-                msg = tg.send(chat, short, markup, parse_mode=mode)
-                art.update(chat_id=chat, message_id=msg["message_id"])
-            sent += 1
-        except RuntimeError as e:
-            print(f"telegram error {url}: {e}", file=sys.stderr)
-            errors += 1
-            continue
+        target = recipient(match, cfg)
+        delivered, note = False, ""
+        if target is None:
+            note = "не доставлено: невідомий Telegram ID редактора"
+        else:
+            try:
+                msg = tg.send(target, short, markup, parse_mode=mode)
+                art.update(chat_id=target, message_id=msg["message_id"])
+                delivered = True
+                sent += 1
+            except RuntimeError as e:
+                note = f"не доставлено: {e}"
+                if "initiate" in str(e) or "chat not found" in str(e) or "blocked" in str(e):
+                    note = "не доставлено: редактор не натиснув Start у боті"
+                print(f"telegram error {url} → {target}: {e}", file=sys.stderr)
+                errors += 1
+        # копія для звітності — завжди, навіть якщо редактору не доставлено
+        if cfg.get("report_chat_id"):
+            try:
+                tg.send(cfg["report_chat_id"], report_header(match, note, mode) + short, markup, parse_mode=mode)
+            except RuntimeError as e:
+                print(f"report copy error {url}: {e}", file=sys.stderr)
+        art["delivered"] = delivered
         art.update(score=score, short_msg=short, full_msg=full, checked_at=time.time(),
                    by_claude=rev is not None, match=(rev or {}).get("match"))
         state["articles"][url] = art

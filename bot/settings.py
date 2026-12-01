@@ -23,7 +23,9 @@ def config() -> dict:
     cfg = {
         "sitemap_url": "https://glavred.net/sitemap.last.news.xml",  # повніший і свіжіший
         "titles_url": "https://glavred.net/sitemap_google.last.news.xml",  # заголовки для prefilter
-        "chat_id": "",                # спільний чат редакції
+        "draft": True,                # True: усе в chat_id; False: особисто редактору, що заявив тему
+        "chat_id": "",                # адресат у режимі чернетки
+        "report_chat_id": "",         # копія кожного повідомлення для звітності
         "authors": {},
         "ru_editors": [],             # username / telegram id: пишемо російською, «На сайт» → glavred.info                # "Ім'я Прізвище": telegram_id
         "pilot_sections": ["lifehack"],

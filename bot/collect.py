@@ -145,8 +145,9 @@ def _handle_one(upd, tg, state, by_key, recheck, cfg):
             tg.answer_callback(cb["id"], "Пропущено")
     elif upd.get("message") or upd.get("edited_message"):
         m = upd.get("message") or upd["edited_message"]
-        if m.get("chat", {}).get("type") != "private":
-            log_chat(m)
+        if m.get("chat", {}).get("type") != "private" and \
+                str(m.get("chat", {}).get("id")) != str(cfg.get("report_chat_id")):
+            log_chat(m)  # чат звітності — не робочий, заявок там нема
         private = m.get("chat", {}).get("type") == "private"
         if not m.get("text") and not private:
             return
