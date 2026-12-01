@@ -2,6 +2,7 @@
 Результат: work/pending.json — те, що має оцінити Claude."""
 import hashlib
 import json
+import re
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -68,6 +69,24 @@ def log_chat(m: dict) -> None:
 
 
 _SITEMAP_CACHE = {}
+HOME_URL = "https://glavred.net/"
+_ID = re.compile(r"-(\d{6,})\.html$")
+
+
+def home_entries(http, newer_than: int):
+    """Посилання на статті з головної, яких ще нема в sitemap (sitemap оновлюється із затримкою
+    в кілька хвилин). Беремо лише з id новішим за найновіший у sitemap."""
+    try:
+        r = http.get(HOME_URL, headers={"User-Agent": UA}, timeout=20)
+        r.raise_for_status()
+    except httpx.HTTPError:
+        return []
+    out = set()
+    for href in re.findall(r'href="(https://glavred\.net/[a-z0-9_-]+/[^"#?]+-\d{6,}\.html)"', r.text):
+        m = _ID.search(href)
+        if m and int(m.group(1)) > newer_than:
+            out.add(href)
+    return sorted(out)
 
 
 def sitemap_titles(url, http):
@@ -156,6 +175,12 @@ def main():
     sections = cfg["pilot_sections"]
     todo = list(recheck)
     entries = sitemap_entries(cfg["sitemap_url"], http)
+    ids = [int(m.group(1)) for m in (_ID.search(l) for l, _ in entries) if m]
+    if ids:
+        extra = home_entries(http, max(ids))
+        if extra:
+            log(f"з головної (ще нема в sitemap): {len(extra)}")
+        entries = [(u, None) for u in extra] + entries
     try:
         titles = sitemap_titles(cfg["titles_url"], http)
     except (httpx.HTTPError, ET.ParseError) as e:
@@ -185,7 +210,7 @@ def main():
             continue
         a = parse_article(url, r.text)
         cands = prefilter.candidates(a.h1 or a.title, a.text[:LEAD_CHARS], chat, common)
-        pub = pubs.get(url)
+        pub = pubs.get(url) or _dt(a.published)
         lag = f"{(now - pub).total_seconds() / 60:.1f} хв" if pub else "?"
         if not cands and url not in recheck:
             # теми ніхто не брав — модель не кличемо, просто запам'ятовуємо
