@@ -1,5 +1,6 @@
 """Крок 3: взяти оцінки Claude з work/reviews.json, зібрати повідомлення ≤500 знаків,
 надіслати/оновити в Telegram, записати стан."""
+import html
 import json
 import re
 import sys
@@ -53,12 +54,30 @@ def buttons(url: str, known_ru: str, match: dict | None, cfg: dict):
 
 
 def human_message(rev: dict | None) -> str | None:
-    """Готовий текст від Claude (розмовний, з альтернативними заголовками), якщо він є."""
+    """Готовий розмовний текст від Claude (без заголовків — їх додає to_html окремим блоком)."""
     msg = (rev or {}).get("message")
     if not isinstance(msg, str) or not msg.strip():
         return None
     msg = msg.strip()
     return msg if len(msg) <= MAX_HUMAN else msg[: MAX_HUMAN - 1].rstrip() + "…"
+
+
+def _inline(s: str) -> str:
+    """Екранує HTML і перетворює **жирний** та __курсив__ на теги Telegram (лише парні маркери)."""
+    s = html.escape(s, quote=False)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s, flags=re.S)
+    s = re.sub(r"__(.+?)__", r"<i>\1</i>", s, flags=re.S)
+    return s
+
+
+def to_html(msg: str, headlines: list[str], ru: bool = False) -> str:
+    """Повідомлення для Telegram (parse_mode=HTML): абзаци з тексту Claude + блок варіантів заголовка."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", msg) if p.strip()]
+    out = "\n\n".join(_inline(p) for p in paras)
+    if headlines:
+        title = "Варианты заголовка:" if ru else "Варіанти заголовка:"
+        out += f"\n\n<b>{title}</b>\n" + "\n".join(f"• {html.escape(h, quote=False)}" for h in headlines)
+    return out
 
 
 def full_report(score, rule_issues, llm_issues, headlines=()):
@@ -94,14 +113,19 @@ def main():
         if rev is None:
             print(f"no review for {url} — оцінка лише кодом", file=sys.stderr)
         score = formatter.combine_score(llm_score, rule_issues)
-        short = human_message(rev) or formatter.build(score, p["h1"], rule_issues + llm_issues, cfg["silent_score"])
-        headlines = [h for h in (rev or {}).get("headlines", []) if isinstance(h, str)][:2]
+        headlines = [h.strip() for h in (rev or {}).get("headlines", []) if isinstance(h, str) and h.strip()][:2]
+        human = human_message(rev)
+        match = (rev or {}).get("match")
+        if human:
+            short, mode = to_html(human, headlines, is_ru_editor(match, cfg)), "HTML"
+        else:
+            short, mode = formatter.build(score, p["h1"], rule_issues + llm_issues, cfg["silent_score"]), None
         full = full_report(score, rule_issues, llm_issues, headlines)
         art = state["articles"].get(url, {"key": p["key"]})
-        markup = buttons(url, p.get("ru_url", ""), (rev or {}).get("match"), cfg)
+        markup = buttons(url, p.get("ru_url", ""), match, cfg)
         try:
             if art.get("message_id"):
-                tg.edit(art["chat_id"], art["message_id"], short, markup)
+                tg.edit(art["chat_id"], art["message_id"], short, markup, parse_mode=mode)
             else:
                 # Чернетка: усе в chat_id (@t_sydo). Згодом — особисто тому, хто заявив тему в чаті
                 # (cfg["authors"]: ім'я з чату → telegram id).
@@ -109,7 +133,7 @@ def main():
                 chat = cfg.get("authors", {}).get(editor) or cfg["chat_id"]
                 if not chat:
                     raise SystemExit("config.json: chat_id порожній")
-                msg = tg.send(chat, short, markup)
+                msg = tg.send(chat, short, markup, parse_mode=mode)
                 art.update(chat_id=chat, message_id=msg["message_id"])
             sent += 1
         except RuntimeError as e:

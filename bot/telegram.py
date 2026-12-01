@@ -1,4 +1,6 @@
 """Мінімальний клієнт Telegram Bot API через httpx."""
+import re
+
 import httpx
 
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -24,17 +26,28 @@ class TG:
             row.append({"text": "В адмінку", "url": admin_url})
         return {"inline_keyboard": [row]}
 
-    def send(self, chat_id, text, markup=None):
-        return self._call("sendMessage", chat_id=chat_id, text=text,
-                          disable_web_page_preview=True, reply_markup=markup)
+    @staticmethod
+    def _plain(text):
+        return re.sub(r"<[^>]+>", "", text).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
-    def edit(self, chat_id, message_id, text, markup=None):
+    def send(self, chat_id, text, markup=None, parse_mode=None):
         try:
-            return self._call("editMessageText", chat_id=chat_id, message_id=message_id,
-                              text=text, disable_web_page_preview=True, reply_markup=markup)
+            return self._call("sendMessage", chat_id=chat_id, text=text, parse_mode=parse_mode,
+                              disable_web_page_preview=True, reply_markup=markup)
+        except RuntimeError as e:
+            if parse_mode and "parse entities" in str(e):  # зламана розмітка — шлемо без неї
+                return self.send(chat_id, self._plain(text), markup)
+            raise
+
+    def edit(self, chat_id, message_id, text, markup=None, parse_mode=None):
+        try:
+            return self._call("editMessageText", chat_id=chat_id, message_id=message_id, text=text,
+                              parse_mode=parse_mode, disable_web_page_preview=True, reply_markup=markup)
         except RuntimeError as e:
             if "message is not modified" in str(e):
                 return None
+            if parse_mode and "parse entities" in str(e):
+                return self.edit(chat_id, message_id, self._plain(text), markup)
             raise
 
     def answer_callback(self, cb_id, text=""):

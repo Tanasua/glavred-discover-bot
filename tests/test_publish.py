@@ -46,7 +46,7 @@ def test_main_end_to_end_with_fake_telegram(tmp_path, monkeypatch):
     class FakeTG:
         def __init__(self, token): pass
         keyboard = staticmethod(lambda s, a: None)
-        def send(self, chat, text, markup=None):
+        def send(self, chat, text, markup=None, parse_mode=None):
             sent.append((chat, text)); return {"message_id": 1}
     monkeypatch.setattr(publish, "TG", FakeTG)
     pend = [{"url": u, "key": u[-3:], "h1": "H", "rule_issues": []} for u in ("https://x/a", "https://x/b")]
@@ -55,7 +55,7 @@ def test_main_end_to_end_with_fake_telegram(tmp_path, monkeypatch):
         "https://x/a": {"match": {"editor": "alexei T"}, "score": 6, "issues": [], "message": "Привіт!"},
         "https://x/b": {"match": None}}))
     publish.main()
-    assert sent == [("42", "Привіт!")]
+    assert sent == [("42", "Привіт!")]  # без headlines — лише текст
     assert not (work / "pending.json").exists()
     st = json.loads((tmp_path / "state.json").read_text())
     assert "https://x/b" in st["seen"] and st["articles"]["https://x/a"]["match"]["editor"] == "alexei T"
@@ -73,3 +73,12 @@ def test_buttons_site_and_admin():
     assert ru[0]["url"] == "https://glavred.info/lifehack/santehnik-10817258.html"
     ru2 = buttons(u, "https://glavred.info/x-10817258.html", {"username": "@Anna_Writes"}, cfg)["inline_keyboard"][0]
     assert ru2[0]["url"] == "https://glavred.info/x-10817258.html"
+
+
+def test_to_html_paragraphs_bold_italic_headlines():
+    from bot.publish import to_html
+    out = to_html("Привіт, Олено!\n\nЗаголовок **обіцяє скандал**, а в тексті __«нічого такого»__ <тег>.", ["Варіант 1", "A & B"])
+    assert out == ("Привіт, Олено!\n\nЗаголовок <b>обіцяє скандал</b>, а в тексті <i>«нічого такого»</i> &lt;тег&gt;."
+                   "\n\n<b>Варіанти заголовка:</b>\n• Варіант 1\n• A &amp; B")
+    assert "Варианты заголовка" in to_html("x", ["y"], ru=True)
+    assert to_html("одна ** зірочка", []) == "одна ** зірочка"
