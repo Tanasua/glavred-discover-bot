@@ -21,7 +21,8 @@ def token() -> str:
 
 def config() -> dict:
     cfg = {
-        "sitemap_url": "https://glavred.net/sitemap_google.last.news.xml",
+        "sitemap_url": "https://glavred.net/sitemap.last.news.xml",  # повніший і свіжіший
+        "titles_url": "https://glavred.net/sitemap_google.last.news.xml",  # заголовки для prefilter
         "chat_id": "",                # спільний чат редакції
         "authors": {},                # "Ім'я Прізвище": telegram_id
         "pilot_sections": ["lifehack"],

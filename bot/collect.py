@@ -9,14 +9,14 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from . import rules, settings
+from . import prefilter, rules, settings
 from .parser import parse_article
 from .telegram import TG
 
 UA = "Mozilla/5.0 (compatible; GlavredDiscoverCheck/0.2)"
 NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
       "news": "http://www.google.com/schemas/sitemap-news/0.9"}
-MAX_TEXT = 12000
+MAX_TEXT = 8000
 
 
 def key(url: str) -> str:
@@ -36,6 +36,7 @@ def _dt(s: str | None):
 def sitemap_entries(url, http):
     r = http.get(url, headers={"User-Agent": UA}, timeout=30)
     r.raise_for_status()
+    _SITEMAP_CACHE[url] = r.content
     root = ET.fromstring(r.content)
     out = []
     for u in root.findall("sm:url", NS):
@@ -63,6 +64,19 @@ def log_chat(m: dict) -> None:
     settings.WORK.mkdir(exist_ok=True)
     with settings.CHAT_LOG_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+_SITEMAP_CACHE = {}
+
+
+def sitemap_titles(url, http):
+    """Заголовки з news-sitemap — для частот слів у prefilter (повторно не качаємо)."""
+    raw = _SITEMAP_CACHE.get(url)
+    if raw is None:
+        raw = http.get(url, headers={"User-Agent": UA}, timeout=30).content
+    root = ET.fromstring(raw)
+    return [t.strip() for t in (u.findtext("news:news/news:title", default="", namespaces=NS)
+                                for u in root.findall("sm:url", NS)) if t.strip()]
 
 
 def handle_updates(tg, state, log):
@@ -123,13 +137,23 @@ def main():
     cutoff = now - timedelta(hours=cfg["max_age_hours"])
     sections = cfg["pilot_sections"]
     todo = list(recheck)
-    for loc, pub in sitemap_entries(cfg["sitemap_url"], http):
+    entries = sitemap_entries(cfg["sitemap_url"], http)
+    try:
+        titles = sitemap_titles(cfg["titles_url"], http)
+    except (httpx.HTTPError, ET.ParseError) as e:
+        log(f"titles_url недоступний ({e}) — prefilter без частот")
+        titles = []
+    common = prefilter.common_stems(titles)
+    chat = prefilter.load_chat()
+    pubs = {}
+    for loc, pub in entries:
         if loc in state["articles"] or loc in state.get("seen", {}) or loc in todo:
             continue
         if sections and not any(f"/{s}/" in loc for s in sections):
             continue
         if pub and pub < cutoff:
             continue
+        pubs[loc] = pub
         todo.append(loc)
     todo = todo[: cfg["max_per_run"]]
 
@@ -142,14 +166,23 @@ def main():
             log(f"skip {url}: {e}")
             continue
         a = parse_article(url, r.text)
+        cands = prefilter.candidates(a.h1 or a.title, a.text[:400], a.authors, chat, common)
+        pub = pubs.get(url)
+        lag = f"{(now - pub).total_seconds() / 60:.1f} хв" if pub else "?"
+        if not cands and url not in recheck:
+            # теми ніхто не брав — модель не кличемо, просто запам'ятовуємо
+            state.setdefault("seen", {})[url] = time.time()
+            log(f"skip (нема в чатах, після виходу {lag}): {a.h1[:70]}")
+            continue
+        log(f"candidate ({len(cands)} повідомл., після виходу {lag}): {a.h1[:70]}")
         issues = rules.check(a)
         if len(a.text) > MAX_TEXT:
             log(f"text truncated for review: {url} ({len(a.text)} chars)")
         pending.append({
             "url": url, "key": key(url), "h1": a.h1 or a.title, "authors": a.authors,
             "published": a.published, "text": a.text[:MAX_TEXT],
-            "links": a.links[:30],
             "rule_issues": [i.__dict__ for i in issues],
+            "chat_candidates": cands,
         })
 
     settings.WORK.mkdir(exist_ok=True)

@@ -1,9 +1,10 @@
 {
-  "sitemap_url": "https://glavred.net/sitemap_google.last.news.xml",
+  "sitemap_url": "https://glavred.net/sitemap.last.news.xml",
   "chat_id": "129316966",
   "authors": {},
   "pilot_sections": [],
   "max_age_hours": 1,
   "max_per_run": 25,
-  "silent_score": 8
+  "silent_score": 8,
+  "titles_url": "https://glavred.net/sitemap_google.last.news.xml"
 }
