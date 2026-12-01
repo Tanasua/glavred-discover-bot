@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from . import prefilter, rules, settings
+from . import prefilter, replies, rules, settings
 from .parser import parse_article
 from .telegram import TG
 
@@ -80,21 +80,26 @@ def sitemap_titles(url, http):
                                 for u in root.findall("sm:url", NS)) if t.strip()]
 
 
-def handle_updates(tg, state, log):
+def _is_ru_user(fr: dict, cfg: dict) -> bool:
+    names = {str(x).lstrip("@").lower() for x in cfg.get("ru_editors", [])}
+    return str(fr.get("id")) in names or (fr.get("username") or "").lower() in names
+
+
+def handle_updates(tg, state, log, cfg=None):
     """Повертає множину url, які треба перевірити заново (кнопка «Виправив»)."""
     recheck = set()
     by_key = {v["key"]: u for u, v in state["articles"].items()}
     for upd in tg.updates(state["tg_offset"]):
         state["tg_offset"] = upd["update_id"] + 1
         try:
-            _handle_one(upd, tg, state, by_key, recheck)
+            _handle_one(upd, tg, state, by_key, recheck, cfg or {})
         except Exception as e:  # одне погане оновлення не має валити весь запуск і зациклювати його
             log(f"update {upd.get('update_id')} пропущено: {type(e).__name__}: {e}")
     log(f"telegram: offset={state['tg_offset']}, recheck={len(recheck)}")
     return recheck
 
 
-def _handle_one(upd, tg, state, by_key, recheck):
+def _handle_one(upd, tg, state, by_key, recheck, cfg):
     """Обробка одного оновлення Telegram: кнопка або повідомлення."""
     if "callback_query" in upd:
         cb = upd["callback_query"]
@@ -123,14 +128,18 @@ def _handle_one(upd, tg, state, by_key, recheck):
         m = upd.get("message") or upd["edited_message"]
         if m.get("chat", {}).get("type") != "private":
             log_chat(m)
-        if not m.get("text"):
+        private = m.get("chat", {}).get("type") == "private"
+        if not m.get("text") and not private:
             return
-        url = state["pending_reason"].pop(str(m["from"]["id"]), None)
+        url = state["pending_reason"].pop(str(m["from"]["id"]), None) if m.get("text") else None
         if url:
             state["reactions"].append({"url": url, "action": "disagree_reason",
                                        "user": m["from"]["id"], "reason": m["text"][:1000],
                                        "at": time.time()})
             tg.send(m["chat"]["id"], "Дякую, записав.")
+        elif private and upd.get("message"):
+            # особисте повідомлення боту (текст, стікер, фото) — жартівлива відповідь; на редагування не відповідаємо
+            tg.send(m["chat"]["id"], replies.busy_reply(_is_ru_user(m.get("from") or {}, cfg)))
 
 
 def main():
@@ -140,7 +149,7 @@ def main():
     tg = TG(settings.token())
     http = httpx.Client(follow_redirects=True)
 
-    recheck = handle_updates(tg, state, log)
+    recheck = handle_updates(tg, state, log, cfg)
 
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=cfg["max_age_hours"])
