@@ -70,10 +70,17 @@ def _inline(s: str) -> str:
     return s
 
 
-def to_html(msg: str, headlines: list[str], ru: bool = False) -> str:
-    """Повідомлення для Telegram (parse_mode=HTML): абзаци з тексту Claude + блок варіантів заголовка."""
+def score_line(score: int, ru: bool = False) -> str:
+    label = "Оценка соответствия Discover" if ru else "Оцінка відповідності Discover"
+    return f"<b>{label}: {score}/10</b>"
+
+
+def to_html(msg: str, headlines: list[str], ru: bool = False, score: int | None = None) -> str:
+    """Повідомлення для Telegram (parse_mode=HTML): оцінка, абзаци з тексту Claude, блок варіантів заголовка."""
     paras = [p.strip() for p in re.split(r"\n\s*\n", msg) if p.strip()]
     out = "\n\n".join(_inline(p) for p in paras)
+    if score is not None:
+        out = score_line(score, ru) + "\n\n" + out
     if headlines:
         title = "Варианты заголовка:" if ru else "Варіанти заголовка:"
         out += f"\n\n<b>{title}</b>\n" + "\n".join(f"• {html.escape(h, quote=False)}" for h in headlines)
@@ -81,7 +88,7 @@ def to_html(msg: str, headlines: list[str], ru: bool = False) -> str:
 
 
 def full_report(score, rule_issues, llm_issues, headlines=()):
-    lines = [f"Повний розбір · {score}/10", "", "Код (механічні перевірки):"]
+    lines = [f"Оцінка відповідності Discover: {score}/10", "", "Код (механічні перевірки):"]
     lines += [f"• [{i.severity}] {i.fix}" for i in rule_issues] or ["• —"]
     lines += ["", "Claude (зміст):"]
     lines += [f"• [{i.category}/{i.severity}] {i.fix}" for i in llm_issues] or ["• —"]
@@ -117,7 +124,7 @@ def main():
         human = human_message(rev)
         match = (rev or {}).get("match")
         if human:
-            short, mode = to_html(human, headlines, is_ru_editor(match, cfg)), "HTML"
+            short, mode = to_html(human, headlines, is_ru_editor(match, cfg), score), "HTML"
         else:
             short, mode = formatter.build(score, p["h1"], rule_issues + llm_issues, cfg["silent_score"]), None
         full = full_report(score, rule_issues, llm_issues, headlines)

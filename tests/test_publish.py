@@ -55,7 +55,7 @@ def test_main_end_to_end_with_fake_telegram(tmp_path, monkeypatch):
         "https://x/a": {"match": {"editor": "alexei T"}, "score": 6, "issues": [], "message": "Привіт!"},
         "https://x/b": {"match": None}}))
     publish.main()
-    assert sent == [("42", "Привіт!")]  # без headlines — лише текст
+    assert sent == [("42", "<b>Оцінка відповідності Discover: 6/10</b>\n\nПривіт!")]
     assert not (work / "pending.json").exists()
     st = json.loads((tmp_path / "state.json").read_text())
     assert "https://x/b" in st["seen"] and st["articles"]["https://x/a"]["match"]["editor"] == "alexei T"
@@ -82,3 +82,9 @@ def test_to_html_paragraphs_bold_italic_headlines():
                    "\n\n<b>Варіанти заголовка:</b>\n• Варіант 1\n• A &amp; B")
     assert "Варианты заголовка" in to_html("x", ["y"], ru=True)
     assert to_html("одна ** зірочка", []) == "одна ** зірочка"
+
+
+def test_score_line_on_top():
+    from bot.publish import to_html
+    assert to_html("Привіт", [], score=6).startswith("<b>Оцінка відповідності Discover: 6/10</b>\n\nПривіт")
+    assert to_html("Привет", [], ru=True, score=9).startswith("<b>Оценка соответствия Discover: 9/10</b>")
