@@ -86,43 +86,51 @@ def handle_updates(tg, state, log):
     by_key = {v["key"]: u for u, v in state["articles"].items()}
     for upd in tg.updates(state["tg_offset"]):
         state["tg_offset"] = upd["update_id"] + 1
-        if "callback_query" in upd:
-            cb = upd["callback_query"]
-            action, k = (cb.get("data") or ":").split(":", 1)
-            url = by_key.get(k)
-            uid = cb["from"]["id"]
-            chat = cb["message"]["chat"]["id"]
-            if not url:
-                tg.answer_callback(cb["id"], "Статтю не знайдено")
-                continue
-            state["reactions"].append({"url": url, "action": action, "user": uid, "at": time.time()})
-            art = state["articles"][url]
-            if action == "fixed":
-                recheck.add(url)
-                tg.answer_callback(cb["id"], "Перевірю на наступному запуску")
-            elif action == "more":
-                tg.answer_callback(cb["id"])
-                tg.send(chat, art.get("full_msg") or "Розбору нема")
-            elif action == "disagree":
-                state["pending_reason"][str(uid)] = url
-                tg.answer_callback(cb["id"])
-                tg.send(chat, "Напишіть одним повідомленням, з чим не згодні.")
-            else:
-                tg.answer_callback(cb["id"], "Пропущено")
-        elif upd.get("message") or upd.get("edited_message"):
-            m = upd.get("message") or upd["edited_message"]
-            if m.get("chat", {}).get("type") != "private":
-                log_chat(m)
-            if not m.get("text"):
-                continue
-            url = state["pending_reason"].pop(str(m["from"]["id"]), None)
-            if url:
-                state["reactions"].append({"url": url, "action": "disagree_reason",
-                                           "user": m["from"]["id"], "reason": m["text"][:1000],
-                                           "at": time.time()})
-                tg.send(m["chat"]["id"], "Дякую, записав.")
+        try:
+            _handle_one(upd, tg, state, by_key, recheck)
+        except Exception as e:  # одне погане оновлення не має валити весь запуск і зациклювати його
+            log(f"update {upd.get('update_id')} пропущено: {type(e).__name__}: {e}")
     log(f"telegram: offset={state['tg_offset']}, recheck={len(recheck)}")
     return recheck
+
+
+def _handle_one(upd, tg, state, by_key, recheck):
+    """Обробка одного оновлення Telegram: кнопка або повідомлення."""
+    if "callback_query" in upd:
+        cb = upd["callback_query"]
+        action, k = (cb.get("data") or ":").split(":", 1)
+        url = by_key.get(k)
+        uid = cb["from"]["id"]
+        chat = cb["message"]["chat"]["id"]
+        if not url:
+            tg.answer_callback(cb["id"], "Статтю не знайдено")
+            return
+        state["reactions"].append({"url": url, "action": action, "user": uid, "at": time.time()})
+        art = state["articles"][url]
+        if action == "fixed":
+            recheck.add(url)
+            tg.answer_callback(cb["id"], "Перевірю на наступному запуску")
+        elif action == "more":
+            tg.answer_callback(cb["id"])
+            tg.send(chat, art.get("full_msg") or "Розбору нема")
+        elif action == "disagree":
+            state["pending_reason"][str(uid)] = url
+            tg.answer_callback(cb["id"])
+            tg.send(chat, "Напишіть одним повідомленням, з чим не згодні.")
+        else:
+            tg.answer_callback(cb["id"], "Пропущено")
+    elif upd.get("message") or upd.get("edited_message"):
+        m = upd.get("message") or upd["edited_message"]
+        if m.get("chat", {}).get("type") != "private":
+            log_chat(m)
+        if not m.get("text"):
+            return
+        url = state["pending_reason"].pop(str(m["from"]["id"]), None)
+        if url:
+            state["reactions"].append({"url": url, "action": "disagree_reason",
+                                       "user": m["from"]["id"], "reason": m["text"][:1000],
+                                       "at": time.time()})
+            tg.send(m["chat"]["id"], "Дякую, записав.")
 
 
 def main():

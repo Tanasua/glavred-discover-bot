@@ -10,6 +10,7 @@ class TG:
         self.http = httpx.Client(timeout=40)
 
     def _call(self, method: str, **params):
+        params = {k: v for k, v in params.items() if v is not None}  # null у reply_markup Telegram відхиляє
         r = self.http.post(API.format(token=self.token, method=method), json=params)
         data = r.json()
         if not data.get("ok"):
@@ -47,4 +48,4 @@ class TG:
 
     def updates(self, offset: int):
         return self._call("getUpdates", offset=offset, timeout=0,
-                          allowed_updates=["callback_query", "message"])
+                          allowed_updates=["callback_query", "message", "edited_message"])
