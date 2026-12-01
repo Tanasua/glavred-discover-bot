@@ -9,6 +9,7 @@ from .models import Issue
 from .telegram import TG
 
 CATS = {"headline", "source", "image", "tech"}
+MAX_HUMAN = 1200  # «людське» повідомлення від Claude: довжину все одно обрізає код
 SEVS = {"high", "medium", "low"}
 
 
@@ -24,11 +25,22 @@ def validate(rev: dict) -> tuple[int, list[Issue]]:
     return score, issues
 
 
-def full_report(score, rule_issues, llm_issues):
+def human_message(rev: dict | None) -> str | None:
+    """Готовий текст від Claude (розмовний, з альтернативними заголовками), якщо він є."""
+    msg = (rev or {}).get("message")
+    if not isinstance(msg, str) or not msg.strip():
+        return None
+    msg = msg.strip()
+    return msg if len(msg) <= MAX_HUMAN else msg[: MAX_HUMAN - 1].rstrip() + "…"
+
+
+def full_report(score, rule_issues, llm_issues, headlines=()):
     lines = [f"Повний розбір · {score}/10", "", "Код (механічні перевірки):"]
     lines += [f"• [{i.severity}] {i.fix}" for i in rule_issues] or ["• —"]
     lines += ["", "Claude (зміст):"]
     lines += [f"• [{i.category}/{i.severity}] {i.fix}" for i in llm_issues] or ["• —"]
+    if headlines:
+        lines += ["", "Варіанти заголовка:"] + [f"• {h}" for h in headlines]
     return "\n".join(lines)[:4000]
 
 
@@ -43,6 +55,10 @@ def main():
         url = p["url"]
         rule_issues = [Issue(**i) for i in p["rule_issues"]]
         rev = reviews.get(url)
+        if rev is not None and rev.get("match") is None and "match" in rev:
+            # Claude не знайшов цієї теми серед узятих у робочих чатах — не пишемо, лише запам'ятовуємо
+            state.setdefault("seen", {})[url] = time.time()
+            continue
         try:
             llm_score, llm_issues = validate(rev) if rev else (None, [])
         except (KeyError, ValueError, TypeError) as e:
@@ -51,8 +67,9 @@ def main():
         if rev is None:
             print(f"no review for {url} — оцінка лише кодом", file=sys.stderr)
         score = formatter.combine_score(llm_score, rule_issues)
-        short = formatter.build(score, p["h1"], rule_issues + llm_issues, cfg["silent_score"])
-        full = full_report(score, rule_issues, llm_issues)
+        short = human_message(rev) or formatter.build(score, p["h1"], rule_issues + llm_issues, cfg["silent_score"])
+        headlines = [h for h in (rev or {}).get("headlines", []) if isinstance(h, str)][:2]
+        full = full_report(score, rule_issues, llm_issues, headlines)
         art = state["articles"].get(url, {"key": p["key"]})
         markup = TG.keyboard(p["key"], url)
         try:
@@ -70,11 +87,15 @@ def main():
             errors += 1
             continue
         art.update(score=score, short_msg=short, full_msg=full, checked_at=time.time(),
-                   by_claude=rev is not None)
+                   by_claude=rev is not None, match=(rev or {}).get("match"))
         state["articles"][url] = art
     cutoff = time.time() - 30 * 86400  # стан не росте безмежно
     state["articles"] = {u: a for u, a in state["articles"].items() if a.get("checked_at", time.time()) > cutoff}
+    state["seen"] = {u: t for u, t in state.get("seen", {}).items() if t > time.time() - 2 * 86400}
     settings.save_state(state)
+    # черга оброблена — watch.sh може запускати наступний collect
+    settings.PENDING_PATH.unlink(missing_ok=True)
+    settings.REVIEWS_PATH.unlink(missing_ok=True)
     print(f"sent/updated: {sent}, errors: {errors}")
 
 

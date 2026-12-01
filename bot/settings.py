@@ -9,6 +9,7 @@ CONFIG_PATH = ROOT / "config.json"
 WORK = ROOT / "work"
 PENDING_PATH = WORK / "pending.json"
 REVIEWS_PATH = WORK / "reviews.json"
+CHAT_LOG_PATH = WORK / "chat_log.jsonl"
 
 
 def token() -> str:
@@ -20,7 +21,7 @@ def token() -> str:
 
 def config() -> dict:
     cfg = {
-        "sitemap_url": "https://glavred.net/sitemap-news.xml",  # ПЕРЕВІРИТИ
+        "sitemap_url": "https://glavred.net/sitemap_google.last.news.xml",
         "chat_id": "",                # спільний чат редакції
         "authors": {},                # "Ім'я Прізвище": telegram_id
         "pilot_sections": ["lifehack"],

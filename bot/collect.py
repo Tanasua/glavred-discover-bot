@@ -47,6 +47,24 @@ def sitemap_entries(url, http):
     return out
 
 
+def log_chat(m: dict) -> None:
+    """Пише текстове повідомлення з робочого чату в work/chat_log.jsonl — з нього Claude
+    визначає, хто з редакторів яку тему взяв."""
+    text = m.get("text") or m.get("caption") or ""
+    if not text:
+        return
+    fr, ch = m.get("from") or {}, m.get("chat") or {}
+    rec = {"date": m.get("date"), "chat_id": ch.get("id"), "chat": ch.get("title") or ch.get("type"),
+           "user_id": fr.get("id"), "username": fr.get("username"),
+           "name": " ".join(x for x in (fr.get("first_name"), fr.get("last_name")) if x),
+           "text": text[:2000]}
+    if m.get("reply_to_message"):
+        rec["reply_to"] = (m["reply_to_message"].get("text") or "")[:300]
+    settings.WORK.mkdir(exist_ok=True)
+    with settings.CHAT_LOG_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 def handle_updates(tg, state, log):
     """Повертає множину url, які треба перевірити заново (кнопка «Виправив»)."""
     recheck = set()
@@ -76,8 +94,12 @@ def handle_updates(tg, state, log):
                 tg.send(chat, "Напишіть одним повідомленням, з чим не згодні.")
             else:
                 tg.answer_callback(cb["id"], "Пропущено")
-        elif "message" in upd and upd["message"].get("text"):
-            m = upd["message"]
+        elif upd.get("message") or upd.get("edited_message"):
+            m = upd.get("message") or upd["edited_message"]
+            if m.get("chat", {}).get("type") != "private":
+                log_chat(m)
+            if not m.get("text"):
+                continue
             url = state["pending_reason"].pop(str(m["from"]["id"]), None)
             if url:
                 state["reactions"].append({"url": url, "action": "disagree_reason",
@@ -102,7 +124,7 @@ def main():
     sections = cfg["pilot_sections"]
     todo = list(recheck)
     for loc, pub in sitemap_entries(cfg["sitemap_url"], http):
-        if loc in state["articles"] or loc in todo:
+        if loc in state["articles"] or loc in state.get("seen", {}) or loc in todo:
             continue
         if sections and not any(f"/{s}/" in loc for s in sections):
             continue
