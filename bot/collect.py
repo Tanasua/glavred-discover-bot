@@ -1,6 +1,7 @@
 """Крок 1: обробити кнопки Telegram, зібрати нові статті, прогнати правила.
 Результат: work/pending.json — те, що має оцінити Claude."""
 import hashlib
+import html
 import json
 import re
 import sys
@@ -50,19 +51,48 @@ def sitemap_entries(url, http):
     return out
 
 
+URL_RE = re.compile(r"https?://[^\s<>\"')]+")
+
+
+def link_titles(text: str, limit: int = 2) -> list[str]:
+    """Заголовки сторінок за посиланнями з повідомлення: у посиланні слів теми зазвичай нема,
+    а менеджери часто ставлять задачу саме посиланням."""
+    out = []
+    for url in URL_RE.findall(text or "")[:limit]:
+        if "t.me/" in url:
+            continue
+        try:
+            r = httpx.get(url, headers={"User-Agent": UA}, timeout=6, follow_redirects=True)
+            m = re.search(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', r.text) or \
+                re.search(r"<title[^>]*>([^<]+)</title>", r.text)
+            if m:
+                out.append(html.unescape(m.group(1)).strip()[:200])
+        except (httpx.HTTPError, ValueError):
+            continue
+    return out
+
+
 def log_chat(m: dict) -> None:
-    """Пише текстове повідомлення з робочого чату в work/chat_log.jsonl — з нього Claude
-    визначає, хто з редакторів яку тему взяв."""
+    """Пише повідомлення з робочого чату в work/chat_log.jsonl — з нього Claude визначає,
+    хто яку тему взяв (разом із сусідніми повідомленнями та відповідями)."""
     text = m.get("text") or m.get("caption") or ""
     if not text:
         return
     fr, ch = m.get("from") or {}, m.get("chat") or {}
     rec = {"date": m.get("date"), "chat_id": ch.get("id"), "chat": ch.get("title") or ch.get("type"),
+           "message_id": m.get("message_id"),
            "user_id": fr.get("id"), "username": fr.get("username"),
            "name": " ".join(x for x in (fr.get("first_name"), fr.get("last_name")) if x),
            "text": text[:2000]}
-    if m.get("reply_to_message"):
-        rec["reply_to"] = (m["reply_to_message"].get("text") or "")[:300]
+    rt = m.get("reply_to_message")
+    if rt:
+        rf = rt.get("from") or {}
+        rec["reply_to"] = (rt.get("text") or rt.get("caption") or "")[:300]
+        rec["reply_to_id"] = rt.get("message_id")
+        rec["reply_to_name"] = " ".join(x for x in (rf.get("first_name"), rf.get("last_name")) if x)
+    titles = link_titles(text)
+    if titles:
+        rec["link_titles"] = titles
     settings.WORK.mkdir(exist_ok=True)
     with settings.CHAT_LOG_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -210,7 +240,7 @@ def main():
             log(f"skip {url}: {e}")
             continue
         a = parse_article(url, r.text)
-        cands = prefilter.candidates(a.h1 or a.title, a.text[:LEAD_CHARS], chat, common)
+        cands = prefilter.candidates(a.h1 or a.title, a.text[:LEAD_CHARS], chat, common, cfg.get("managers", []))
         pub = pubs.get(url) or _dt(a.published)
         lag = f"{(now - pub).total_seconds() / 60:.1f} хв" if pub else "?"
         if not cands and url not in recheck:
@@ -218,7 +248,7 @@ def main():
             state.setdefault("seen", {})[url] = time.time()
             log(f"skip (нема в чатах, після виходу {lag}): {a.h1[:70]}")
             continue
-        log(f"candidate ({len(cands)} повідомл., після виходу {lag}): {a.h1[:70]}")
+        log(f"candidate ({len(cands)} розмов, після виходу {lag}): {a.h1[:70]}")
         issues = rules.check(a)
         if len(a.text) > MAX_TEXT:
             log(f"text truncated for review: {url} ({len(a.text)} chars)")

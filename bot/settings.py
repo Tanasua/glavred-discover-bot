@@ -27,7 +27,8 @@ def config() -> dict:
         "chat_id": "",                # адресат у режимі чернетки
         "report_chat_id": "",         # копія кожного повідомлення для звітності
         "authors": {},
-        "ru_editors": [],             # username / telegram id: пишемо російською, «На сайт» → glavred.info                # "Ім'я Прізвище": telegram_id
+        "ru_editors": [],
+        "managers": [],               # username / telegram id: їхні повідомлення — задачі, а не заявки             # username / telegram id: пишемо російською, «На сайт» → glavred.info                # "Ім'я Прізвище": telegram_id
         "pilot_sections": ["lifehack"],
         "max_age_hours": 3,           # нові = опубліковані не раніше
         "max_per_run": 25,

@@ -64,19 +64,63 @@ def load_chat(now: float | None = None) -> list[dict]:
     return [r for r in recs if r["date"] >= now - WINDOW_HOURS * 3600]
 
 
-def candidates(h1: str, lead: str, chat: list[dict], common: set[str]) -> list[dict]:
-    """Повідомлення з чату, що можуть бути заявкою на цю тему. Порожньо → модель не кличемо.
-    Підпис на сайті не враховуємо: він не збігається з реальним автором, автор — хто заявив тему в чаті.
-    `lead` — перші абзаци тексту: тему в чаті описують своїми словами, а імена, місця й деталі
-    з чату частіше є в тексті, ніж у заголовку."""
+THREAD_BEFORE = 10 * 60    # контекст розмови навколо збігу: 10 хв до
+THREAD_AFTER = 90 * 60     # і 1,5 год після (хтось відгукується на задачу менеджера)
+THREAD_MAX = 20
+
+
+def _is_manager(r: dict, managers: set[str]) -> bool:
+    return str(r.get("user_id")) in managers or (r.get("username") or "").lower() in managers
+
+
+def _slim(r: dict, managers: set[str], shared: set[str] | None) -> dict:
+    out = {k: r[k] for k in ("date", "message_id", "name", "username", "user_id", "text",
+                              "reply_to_id", "reply_to_name", "reply_to", "link_titles") if r.get(k)}
+    out["time"] = time.strftime("%H:%M", time.gmtime((r.get("date") or 0) + 2 * 3600))  # Київ
+    out["manager"] = _is_manager(r, managers)
+    if shared:
+        out["match_words"] = sorted(shared)
+    return out
+
+
+def candidates(h1: str, lead: str, chat: list[dict], common: set[str], managers=()) -> list[dict]:
+    """Розмови з робочих чатів, де могли взяти цю тему. Порожньо → модель не кличемо.
+
+    Збіг шукаємо за змістом повідомлення, відповіді й заголовків сторінок за посиланнями. Далі до кожного
+    збігу додаємо сусідні повідомлення того ж чату й відповіді на нього: якщо менеджер кинув задачу,
+    автор — той, хто відгукнувся, а це видно лише з контексту.
+    Підпис на сайті не враховуємо: він не збігається з реальним автором."""
+    managers = {str(m).lstrip("@").lower() for m in managers}
     head = f"{h1} {lead}"
     rare = stems(head) - common
     names = proper_stems(head) - common
-    out = []
+    hits = {}
     for r in chat:
-        msg = f"{r.get('text', '')} {r.get('reply_to', '')}"
+        msg = " ".join([r.get("text", ""), r.get("reply_to", "")] + r.get("link_titles", []))
         shared = rare & stems(msg)
         if len(shared) >= 2 or (shared & names):
-            out.append({**r, "shared": sorted(shared)})
-    out.sort(key=lambda r: len(r["shared"]), reverse=True)
-    return out[:MAX_CANDIDATES]
+            hits[id(r)] = shared
+    if not hits:
+        return []
+    threads = {}
+    for r in chat:
+        if id(r) not in hits:
+            continue
+        t = threads.setdefault(r.get("chat_id"), {"chat": r.get("chat"), "score": 0, "ids": set(), "hits": []})
+        t["score"] = max(t["score"], len(hits[id(r)]))
+        t["hits"].append(r)
+    out = []
+    for cid, t in threads.items():
+        lo = min(h["date"] for h in t["hits"]) - THREAD_BEFORE
+        hi = max(h["date"] for h in t["hits"]) + THREAD_AFTER
+        hit_ids = {h.get("message_id") for h in t["hits"] if h.get("message_id")}
+        msgs = [r for r in chat if r.get("chat_id") == cid and (lo <= r["date"] <= hi or r.get("reply_to_id") in hit_ids)]
+        if len(msgs) > THREAD_MAX:  # лишаємо збіги й найближчі до них
+            first = min(h["date"] for h in t["hits"])
+            msgs = sorted(msgs, key=lambda r: (id(r) not in hits, r.get("reply_to_id") not in hit_ids,
+                                               abs(r["date"] - first)))[:THREAD_MAX]
+        msgs.sort(key=lambda r: r["date"])
+        out.append({"chat": t["chat"], "score": t["score"],
+                    "messages": [_slim(r, managers, hits.get(id(r))) for r in msgs]})
+    out.sort(key=lambda t: t["score"], reverse=True)
+    return out[:4]
