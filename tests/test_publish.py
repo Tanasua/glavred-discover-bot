@@ -143,3 +143,51 @@ def test_prod_undelivered_still_reported(tmp_path, monkeypatch):
     sent = _run_prod(tmp_path, monkeypatch, fail_for=(478334811,))
     assert [c for c, _ in sent] == [-99]
     assert "⚠️ не доставлено: редактор не натиснув Start у боті" in sent[0][1]
+
+
+class _PhotoTG:
+    def __init__(self, fail_photo=False):
+        self.calls, self.fail_photo = [], fail_photo
+
+    def send_photo(self, chat, path, caption=None, markup=None, parse_mode=None):
+        if self.fail_photo:
+            raise RuntimeError("Telegram sendPhoto: Bad Request")
+        self.calls.append(("photo", chat, caption, markup)); return {"message_id": 7}
+
+    def send(self, chat, text, markup=None, parse_mode=None):
+        self.calls.append(("text", chat, text, markup)); return {"message_id": 8}
+
+
+def test_deliver_photo_with_caption(tmp_path):
+    from bot.publish import deliver
+    png = tmp_path / "s.png"; png.write_bytes(b"x")
+    tg = _PhotoTG()
+    msg = deliver(tg, 1, "<b>Оцінка</b> коротко", {"k": 1}, "HTML", str(png))
+    assert tg.calls == [("photo", 1, "<b>Оцінка</b> коротко", {"k": 1})] and msg["message_id"] == 7
+
+
+def test_deliver_long_text_goes_after_photo(tmp_path):
+    from bot.publish import deliver, CAPTION_MAX
+    png = tmp_path / "s.png"; png.write_bytes(b"x")
+    tg = _PhotoTG()
+    text = "<b>" + "а" * (CAPTION_MAX + 1) + "</b>"   # 1025 видимих символів — не вміщається
+    deliver(tg, 1, text, {"k": 1}, "HTML", str(png))
+    assert [c[0] for c in tg.calls] == ["photo", "text"]
+    assert tg.calls[0][2] is None and tg.calls[0][3] is None   # фото без підпису й кнопок
+    assert tg.calls[1][2] == text and tg.calls[1][3] == {"k": 1}
+
+
+def test_deliver_caption_limit_counts_visible_chars(tmp_path):
+    from bot.publish import deliver, CAPTION_MAX
+    png = tmp_path / "s.png"; png.write_bytes(b"x")
+    tg = _PhotoTG()
+    deliver(tg, 1, "<b>" + "а" * CAPTION_MAX + "</b>", None, "HTML", str(png))
+    assert [c[0] for c in tg.calls] == ["photo"]   # рівно 1024 видимі (теги не рахуються) — вміщається
+
+
+def test_deliver_without_or_broken_screenshot_sends_text(tmp_path):
+    from bot.publish import deliver
+    png = tmp_path / "s.png"; png.write_bytes(b"x")
+    for shot, tg in ((None, _PhotoTG()), (str(tmp_path / "nope.png"), _PhotoTG()), (str(png), _PhotoTG(fail_photo=True))):
+        deliver(tg, 1, "текст", None, None, shot)
+        assert tg.calls == [("text", 1, "текст", None)]

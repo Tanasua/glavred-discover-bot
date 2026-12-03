@@ -2,6 +2,7 @@
 надіслати/оновити в Telegram, записати стан."""
 import html
 import json
+import os
 import re
 import sys
 import time
@@ -72,6 +73,25 @@ def report_header(match: dict | None, note: str, mode: str | None) -> str:
         head += f"\n⚠️ {note}"
     head = html.escape(head, quote=False) if mode == "HTML" else head
     return head + "\n\n"
+
+
+CAPTION_MAX = 1024  # ліміт підпису до фото в Telegram (видимі символи, без HTML-тегів)
+
+
+def deliver(tg, chat, text, markup, mode, screenshot=None):
+    """Надсилає рецензію. Є скрін → фото з текстом у підписі; задовгий текст → фото окремо, текст одразу
+    після (кнопки — під текстом). Немає скріна або фото не пішло → як раніше, лише текст.
+    Повертає повідомлення, що несе текст і кнопки."""
+    if screenshot and os.path.isfile(screenshot):
+        try:
+            if len(TG._plain(text) if mode else text) <= CAPTION_MAX:
+                return tg.send_photo(chat, screenshot, text, markup, parse_mode=mode)
+            tg.send_photo(chat, screenshot)
+        except RuntimeError as e:
+            print(f"фото не надіслано ({chat}): {e} — шлю лише текст", file=sys.stderr)
+    elif screenshot:
+        print(f"скрін не знайдено: {screenshot} — шлю лише текст", file=sys.stderr)
+    return tg.send(chat, text, markup, parse_mode=mode)
 
 
 def human_message(rev: dict | None) -> str | None:
@@ -177,12 +197,13 @@ def main():
         art = state["articles"].get(url, {"key": p["key"]})
         markup = buttons(url, p.get("ru_url", ""), match, cfg)
         target = recipient(match, cfg)
+        shot = (rev or {}).get("screenshot") if isinstance((rev or {}).get("screenshot"), str) else None
         delivered, note = False, ""
         if target is None:
             note = "не доставлено: невідомий Telegram ID редактора"
         else:
             try:
-                msg = tg.send(target, short, markup, parse_mode=mode)
+                msg = deliver(tg, target, short, markup, mode, shot)
                 art.update(chat_id=target, message_id=msg["message_id"])
                 delivered = True
                 sent += 1
@@ -195,7 +216,7 @@ def main():
         # копія для звітності — завжди, навіть якщо редактору не доставлено
         if cfg.get("report_chat_id"):
             try:
-                tg.send(cfg["report_chat_id"], report_header(match, note, mode) + short, markup, parse_mode=mode)
+                deliver(tg, cfg["report_chat_id"], report_header(match, note, mode) + short, markup, mode, shot)
             except RuntimeError as e:
                 print(f"report copy error {url}: {e}", file=sys.stderr)
         art["delivered"] = delivered
@@ -206,6 +227,11 @@ def main():
     state["articles"] = {u: a for u, a in state["articles"].items() if a.get("checked_at", time.time()) > cutoff}
     state["seen"] = {u: t for u, t in state.get("seen", {}).items() if t > time.time() - 2 * 86400}
     settings.save_state(state)
+    shots = settings.WORK / "shots"  # скріни потрібні лише для відправки — старші за добу прибираємо
+    if shots.is_dir():
+        for f in shots.glob("*.png"):
+            if f.stat().st_mtime < time.time() - 86400:
+                f.unlink(missing_ok=True)
     # черга оброблена — watch.sh може запускати наступний collect
     settings.PENDING_PATH.unlink(missing_ok=True)
     settings.REVIEWS_PATH.unlink(missing_ok=True)

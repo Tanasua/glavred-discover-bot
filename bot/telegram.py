@@ -1,4 +1,6 @@
 """Мінімальний клієнт Telegram Bot API через httpx."""
+import json
+import os
 import re
 
 import httpx
@@ -38,6 +40,25 @@ class TG:
             if parse_mode and "parse entities" in str(e):  # зламана розмітка — шлемо без неї
                 return self.send(chat_id, self._plain(text), markup)
             raise
+
+    def send_photo(self, chat_id, path, caption=None, markup=None, parse_mode=None):
+        """sendPhoto з локального файлу (multipart). Підпис ≤1024 знаки — це контролює виклик."""
+        data = {"chat_id": str(chat_id)}
+        if caption:
+            data["caption"] = caption
+            if parse_mode:
+                data["parse_mode"] = parse_mode
+        if markup:
+            data["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+        with open(path, "rb") as f:
+            r = self.http.post(API.format(token=self.token, method="sendPhoto"), data=data,
+                               files={"photo": (os.path.basename(path), f, "image/png")})
+        res = r.json()
+        if not res.get("ok"):
+            if caption and parse_mode and "parse entities" in str(res.get("description")):
+                return self.send_photo(chat_id, path, self._plain(caption), markup)
+            raise RuntimeError(f"Telegram sendPhoto: {res.get('description')}")
+        return res["result"]
 
     def edit(self, chat_id, message_id, text, markup=None, parse_mode=None):
         try:
