@@ -19,6 +19,45 @@ const { chromium } = require('playwright');
       const h = document.querySelector('h1');
       if (h) window.scrollTo(0, Math.max(0, h.getBoundingClientRect().top + window.scrollY - 12));
     });
+    // lazy-load: у <img> заглушка (gif), справжня адреса — у data-src/data-srcset. Підставляємо й чекаємо.
+    await page.evaluate(async () => {
+      const imgs = [...document.querySelectorAll('img')].filter(i => {
+        const r = i.getBoundingClientRect();
+        return r.bottom > 0 && r.top < window.innerHeight * 1.5;
+      });
+      for (const i of imgs) {
+        const src = i.dataset.src || i.dataset.lazySrc || i.dataset.original;
+        const set = i.dataset.srcset || i.dataset.lazySrcset;
+        if (set) i.srcset = set;
+        if (src && (!i.src || i.src.startsWith('data:') || /\.gif($|\?)/.test(i.src) || i.src !== src)) i.src = src;
+        i.loading = 'eager';
+        i.closest('picture')?.querySelectorAll('source[data-srcset]').forEach(s => { s.srcset = s.dataset.srcset; });
+      }
+      await Promise.all(imgs.map(i => i.complete && i.naturalWidth > 1 ? null :
+        new Promise(res => { i.addEventListener('load', res, { once: true }); i.addEventListener('error', res, { once: true });
+                             setTimeout(res, 8000); })));
+    });
+    // Свіжа стаття: мініатюра створюється на першому запиті, і сервер тоді редіректить на http:// —
+    // браузер таку картинку на https-сторінці не показує. Повторюємо зламані картинки (вже згенеровані).
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const broken = await page.evaluate(async (attempt) => {
+        const bad = [...document.querySelectorAll('img')].filter(i => {
+          const r = i.getBoundingClientRect();
+          return r.bottom > 0 && r.top < window.innerHeight && r.width > 100 && !(i.complete && i.naturalWidth > 1);
+        });
+        await new Promise(r => setTimeout(r, 1500));
+        await Promise.all(bad.map(i => new Promise(res => {
+          const cands = (i.getAttribute('srcset') || '').split(',').map(x => x.trim().split(/\s+/)[0]).filter(Boolean);
+          const url = cands[cands.length > 1 ? 1 : 0] || i.dataset.src || i.src;   // 1200px, якщо є
+          i.removeAttribute('srcset');
+          i.addEventListener('load', res, { once: true }); i.addEventListener('error', res, { once: true });
+          setTimeout(res, 8000);
+          i.src = url + (url.includes('?') ? '&' : '?') + 'shot=' + attempt;
+        })));
+        return bad.length;
+      }, attempt);
+      if (!broken) break;
+    }
     await page.waitForTimeout(500);
     await page.screenshot({ path: out });
     console.log(out);
