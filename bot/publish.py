@@ -7,7 +7,7 @@ import re
 import sys
 import time
 
-from . import formatter, settings
+from . import daily, formatter, settings
 from .models import Issue
 from .telegram import TG
 
@@ -177,6 +177,12 @@ def main():
             # Claude не знайшов цієї теми серед узятих у робочих чатах — не пишемо, лише запам'ятовуємо
             state.setdefault("seen", {})[url] = time.time()
             continue
+        editor_uid = ((rev or {}).get("match") or {}).get("user_id")
+        if editor_uid is not None and daily.already(state, editor_uid):
+            # ліміт: цьому редактору сьогодні вже писали — не надсилаємо
+            state.setdefault("seen", {})[url] = time.time()
+            print(f"skip {url}: редактору {editor_uid} сьогодні вже писали", file=sys.stderr)
+            continue
         try:
             llm_score, llm_issues = validate(rev) if rev else (None, [])
         except (KeyError, ValueError, TypeError) as e:
@@ -220,6 +226,7 @@ def main():
             except RuntimeError as e:
                 print(f"report copy error {url}: {e}", file=sys.stderr)
         art["delivered"] = delivered
+        daily.mark(state, editor_uid)  # рахуємо й недоставлене: відгук уже згенеровано
         art.update(score=score, short_msg=short, full_msg=full, checked_at=time.time(),
                    by_claude=rev is not None, match=(rev or {}).get("match"))
         state["articles"][url] = art

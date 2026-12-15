@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from . import prefilter, replies, rules, settings
+from . import daily, prefilter, replies, rules, settings
 from .parser import parse_article
 from .telegram import TG
 
@@ -247,6 +247,12 @@ def main():
             # теми ніхто не брав — модель не кличемо, просто запам'ятовуємо
             state.setdefault("seen", {})[url] = time.time()
             log(f"skip (нема в чатах, після виходу {lag}): {a.h1[:70]}")
+            continue
+        authors = daily.possible_authors(cands, cfg.get("managers", []))
+        if authors and all(daily.already(state, u) for u in authors) and url not in recheck:
+            # кожному редактору — лише перший відгук за добу; всім можливим авторам сьогодні вже писали
+            state.setdefault("seen", {})[url] = time.time()
+            log(f"skip (усім можливим авторам сьогодні вже писали): {a.h1[:70]}")
             continue
         log(f"candidate ({len(cands)} розмов, після виходу {lag}): {a.h1[:70]}")
         issues = rules.check(a)
