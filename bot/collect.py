@@ -249,10 +249,11 @@ def main():
             log(f"skip (нема в чатах, після виходу {lag}): {a.h1[:70]}")
             continue
         authors = daily.possible_authors(cands, cfg.get("managers", []))
-        if authors and all(daily.already(state, u) for u in authors) and url not in recheck:
-            # кожному редактору — лише перший відгук за добу; всім можливим авторам сьогодні вже писали
+        lim = int(cfg.get("daily_limit", daily.LIMIT))
+        if authors and all(daily.already(state, u, limit=lim) for u in authors) and url not in recheck:
+            # кожному редактору — не більше daily_limit відгуків за добу; всі можливі автори його вичерпали
             state.setdefault("seen", {})[url] = time.time()
-            log(f"skip (усім можливим авторам сьогодні вже писали): {a.h1[:70]}")
+            log(f"skip (усі можливі автори вичерпали денний ліміт): {a.h1[:70]}")
             continue
         log(f"candidate ({len(cands)} розмов, після виходу {lag}): {a.h1[:70]}")
         issues = rules.check(a)

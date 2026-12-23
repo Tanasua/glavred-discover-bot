@@ -11,7 +11,10 @@ def test_kyiv_day_boundary():
 def test_mark_and_already_reset_next_day():
     st = {}
     daily.mark(st, 42, "2026-12-15")
+    assert not daily.already(st, 42, "2026-12-15")          # 1 з 2 — ще можна
+    daily.mark(st, 42, "2026-12-15")
     assert daily.already(st, 42, "2026-12-15") and not daily.already(st, 7, "2026-12-15")
+    assert daily.already(st, 42, "2026-12-15", limit=1) and not daily.already(st, 42, "2026-12-15", limit=3)
     assert not daily.already(st, 42, "2026-12-16")
     assert list(st["daily"]) == ["2026-12-16"]   # старі дні прибираються
 
@@ -25,7 +28,12 @@ def test_possible_authors_skips_managers_without_match():
     assert daily.possible_authors(threads) == {"2", "3"}
 
 
-def test_publish_sends_only_first_per_editor_per_day(tmp_path, monkeypatch):
+def test_old_list_format_counts_as_one():
+    st = {"daily": {"2026-12-15": ["42"]}}
+    assert daily.count(st, 42, "2026-12-15") == 1
+
+
+def test_publish_sends_only_first_two_per_editor_per_day(tmp_path, monkeypatch):
     import json
     from bot import publish, settings
     work = tmp_path / "work"; work.mkdir()
@@ -43,10 +51,10 @@ def test_publish_sends_only_first_per_editor_per_day(tmp_path, monkeypatch):
             sent.append(chat); return {"message_id": 1}
     monkeypatch.setattr(publish, "TG", FakeTG)
     m = {"editor": "Olena", "user_id": 478334811, "chat": "Шоубіз"}
-    urls = ["https://x/a", "https://x/b"]
+    urls = ["https://x/a", "https://x/b", "https://x/c"]
     (work / "pending.json").write_text(json.dumps([{"url": u, "key": u[-1], "h1": "H", "rule_issues": []} for u in urls]))
     (work / "reviews.json").write_text(json.dumps({u: {"match": m, "score": 7, "issues": [], "message": "Привіт"} for u in urls}))
     publish.main()
-    assert sent == [478334811, -99]   # лише перша стаття: редактору + копія в звітний чат
+    assert sent == [478334811, -99] * 2   # лише дві перші статті: редактору + копія в звітний чат
     st = json.loads((tmp_path / "state.json").read_text())
-    assert "https://x/b" in st["seen"]
+    assert "https://x/c" in st["seen"]

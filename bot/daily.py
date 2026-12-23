@@ -1,5 +1,6 @@
-"""Ліміт: кожному редактору — лише перший відгук за добу (київський календарний день).
-Економить ліміти моделі: якщо всім можливим авторам статті сьогодні вже писали, Sonnet не запускаємо."""
+"""Ліміт: кожному редактору — не більше LIMIT (config.daily_limit, типово 2) перших відгуків за добу
+(київський календарний день). Економить ліміти моделі: якщо всі можливі автори статті сьогодні вже
+вичерпали ліміт, Sonnet не запускаємо."""
 from datetime import datetime, timezone
 
 try:
@@ -14,23 +15,33 @@ def today(now: datetime | None = None) -> str:
     return (now or datetime.now(timezone.utc)).astimezone(KYIV).date().isoformat()
 
 
-def _bucket(state: dict, day: str) -> list:
+LIMIT = 2
+
+
+def _bucket(state: dict, day: str) -> dict:
     d = state.setdefault("daily", {})
     for k in [k for k in d if k != day]:  # учорашні й старші дні не потрібні
         del d[k]
-    return d.setdefault(day, [])
+    b = d.setdefault(day, {})
+    if isinstance(b, list):  # старий формат: список тих, кому вже писали (= 1 відгук)
+        b = d[day] = {u: 1 for u in b}
+    return b
 
 
-def already(state: dict, uid, day: str | None = None) -> bool:
-    return uid is not None and str(uid) in _bucket(state, day or today())
+def count(state: dict, uid, day: str | None = None) -> int:
+    return 0 if uid is None else _bucket(state, day or today()).get(str(uid), 0)
+
+
+def already(state: dict, uid, day: str | None = None, limit: int = LIMIT) -> bool:
+    """Чи вичерпав редактор денний ліміт відгуків."""
+    return uid is not None and count(state, uid, day) >= limit
 
 
 def mark(state: dict, uid, day: str | None = None) -> None:
     if uid is None:
         return
     b = _bucket(state, day or today())
-    if str(uid) not in b:
-        b.append(str(uid))
+    b[str(uid)] = b.get(str(uid), 0) + 1
 
 
 def possible_authors(threads: list[dict], managers=()) -> set[str]:

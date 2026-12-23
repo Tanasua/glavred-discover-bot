@@ -178,10 +178,10 @@ def main():
             state.setdefault("seen", {})[url] = time.time()
             continue
         editor_uid = ((rev or {}).get("match") or {}).get("user_id")
-        if editor_uid is not None and daily.already(state, editor_uid):
-            # ліміт: цьому редактору сьогодні вже писали — не надсилаємо
+        if editor_uid is not None and daily.already(state, editor_uid, limit=int(cfg.get("daily_limit", daily.LIMIT))):
+            # ліміт: цей редактор сьогодні вже отримав daily_limit відгуків — не надсилаємо
             state.setdefault("seen", {})[url] = time.time()
-            print(f"skip {url}: редактору {editor_uid} сьогодні вже писали", file=sys.stderr)
+            print(f"skip {url}: редактору {editor_uid} вичерпав денний ліміт", file=sys.stderr)
             continue
         try:
             llm_score, llm_issues = validate(rev) if rev else (None, [])
